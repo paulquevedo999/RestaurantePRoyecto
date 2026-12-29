@@ -44,12 +44,13 @@ function Login() {
 
     try {
       // 🔥 GENERAR TOKEN CORRECTAMENTE
-      const token = await executeRecaptcha("login");
+      //const token = await executeRecaptcha("login");  //habilitar esta linea
+       const token = ";"
 
       // 🔥 ENVIAR TOKEN POR URL (como pide tu backend)
       setLoading(true);
       
-      const res = await api.post(`/login/appqsoft1/${token}`, {
+      const res = await api.post(`/login/${token}`, {
         cedula,
         password,
       });

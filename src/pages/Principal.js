@@ -12,8 +12,11 @@ import { RiStockFill } from "react-icons/ri";
 import { GiCube } from "react-icons/gi";
 import Footer from "../componets/Footer"
 import { useNavigate } from "react-router-dom";
+import { SiElectronbuilder } from "react-icons/si";
+
 
 import { FaFileInvoiceDollar } from "react-icons/fa6";
+
 
 function Principal() {
   const [user, setUser] = useState(null);
@@ -51,6 +54,53 @@ function Principal() {
     
      
   };
+  const facturacion = () => {
+
+    navigate("/facturacion");
+    
+     
+  };
+
+   const reporteFacturacion = () => {
+
+    navigate("/reportefacturacion");
+    
+     
+  };
+
+   const reporteGraficas = () => {
+
+    navigate("/reporteGraficas");
+    
+     
+  }
+
+
+   const prodService = () => {
+
+    navigate("/productos_services");
+    
+     
+  }
+
+    const orden_servicio = () => {
+
+    navigate("/ordenservicio");
+    
+     
+  }
+
+  
+
+
+
+
+  
+
+  
+
+
+
 
  
    
@@ -162,10 +212,36 @@ useEffect(() => {
               <FaFileInvoiceDollar className="text-slate-300 text-7xl "/>FACTURAS ELECTRÓNICA POR AUTORIZAR
             </div>
 
+             <div onClick={() => facturacion()} className="menuP">
+              <SiElectronbuilder  className="text-slate-300 text-7xl "/>FACTURACIÓN ELECTRÓNICA
+            </div>
+
+             <div onClick={() => reporteFacturacion()} className="menuP">
+              <HiLockClosed className="text-slate-300 text-7xl "/> REPORTE DE FACTURACIÓN
+            </div>
+
+             <div onClick={() => reporteGraficas()} className="menuP">
+              <HiLockClosed className="text-slate-300 text-7xl "/> REPORTE DE GRÁFICAS
+            </div>
+
+             <div onClick={() => prodService()} className="menuP">
+              <HiLockClosed className="text-slate-300 text-7xl "/> Productos / Servicios
+            </div>
+
+            <div onClick={() => orden_servicio()} className="menuP">
+              <HiLockClosed className="text-slate-300 text-7xl "/> orden de servicio
+            </div>
+
+
+            
+
+            
+
 
             <div onClick={() => cerrarSesion()} className="menuP">
               <HiLockClosed className="text-slate-300 text-7xl "/>CERRAR SESIÓN
             </div>
+           
 
            
 

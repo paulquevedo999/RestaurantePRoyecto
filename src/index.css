@@ -37,7 +37,7 @@
 }
 
 .menuP {
- @apply  flex flex-col items-center gap-3  border-2 font-['Montserrat'] font-bold border-zinc-50 justify-between bg-[#142234]  text-slate-100 p-12 border-spacing-x-1 shadow-xl rounded-md m-2 hover:bg-slate-500 cursor-pointer 
+ @apply  flex  items-center gap-2 border-2 font-['Montserrat'] font-bold border-zinc-50 justify-between bg-[#142234]  text-slate-100 p-12 border-spacing-x-1 shadow-xl rounded-md m-1 hover:bg-slate-500 cursor-pointer 
 }
 
 

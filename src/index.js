@@ -8,11 +8,16 @@ import ProtectedRoute from "./routes/ProtectedRoute";
 import "./index.css";
 import LoginPage from "./pages/LoginPage";
 import Principal from "./pages/Principal";
-import NewOrden from "./pages/orden/newOrden";
+
 import Ingreso from "./pages/orden/ingreso";
 import Bodega from "./pages/Bodega/Bodegas"
 import Reportes from './pages/orden/Reportes'
 import Facturas from './pages/orden/Facturas'
+import Facturacion from './pages/facturacion/facturacion'
+import ReporteFacturacion from './pages/reportes/ReportesFacturacion'
+import ReporteGraficas from "./pages/reportes/ReporteGraficas";
+import ProductosServicios from "./pages/productos_servicios/ProductosServicios";
+import NewOrden from "./pages/ordenes/NewOrden";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
@@ -44,6 +49,47 @@ ReactDOM.createRoot(document.getElementById("root")).render(
             element={
               <ProtectedRoute>
                 <Facturas />
+              </ProtectedRoute>
+            }
+          />
+           <Route
+            path="/ordenservicio"
+            element={
+              <ProtectedRoute>
+                <NewOrden />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reportefacturacion"
+            element={
+              <ProtectedRoute>
+                <ReporteFacturacion />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reporteGraficas"
+            element={
+              <ProtectedRoute>
+                <ReporteGraficas />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/facturacion"
+            element={
+              <ProtectedRoute>
+                <Facturacion />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+           
+            path="/productos_services"
+            element={
+              <ProtectedRoute>
+                <ProductosServicios />
               </ProtectedRoute>
             }
           />
