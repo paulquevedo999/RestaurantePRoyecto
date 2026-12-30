@@ -18,6 +18,12 @@ import ReporteFacturacion from './pages/reportes/ReportesFacturacion'
 import ReporteGraficas from "./pages/reportes/ReporteGraficas";
 import ProductosServicios from "./pages/productos_servicios/ProductosServicios";
 import NewOrden from "./pages/ordenes/NewOrden";
+import OrdenesServicio from "./pages/ordenes/OrdenesServicio";
+import ConfiguracionAgencia from "./pages/configuracion/ConfiguracionAgencia";
+import Agencias from "./pages/administracion/Agencias";
+import Inventario from "./pages/inventario/Inventario";
+import Clientes from "./pages/clientes/Clientes";
+
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
@@ -36,11 +42,43 @@ ReactDOM.createRoot(document.getElementById("root")).render(
               </ProtectedRoute>
             }
           />
+          <Route
+  path="/inventario"
+  element={
+    <ProtectedRoute>
+      <Inventario />
+    </ProtectedRoute>
+  }
+/>
+          <Route
+              path="/agencias"
+              element={
+                <ProtectedRoute>
+                  <Agencias />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+  path="/clientes"
+  element={
+    <ProtectedRoute>
+      <Clientes />
+    </ProtectedRoute>
+  }
+/>
             <Route
             path="/ingreso"
             element={
               <ProtectedRoute>
                 <Ingreso />
+              </ProtectedRoute>
+            }
+          />
+           <Route
+            path="/configuracionagenciaadmin"
+            element={
+              <ProtectedRoute>
+                <ConfiguracionAgencia />
               </ProtectedRoute>
             }
           />
@@ -52,14 +90,33 @@ ReactDOM.createRoot(document.getElementById("root")).render(
               </ProtectedRoute>
             }
           />
-           <Route
-            path="/ordenservicio"
-            element={
-              <ProtectedRoute>
-                <NewOrden />
-              </ProtectedRoute>
-            }
-          />
+          <Route
+          
+  path="/newOrden"
+  element={
+    <ProtectedRoute>
+      <NewOrden />
+    </ProtectedRoute>
+  }
+/>
+
+<Route
+  path="/editarOrden/:id"
+  element={
+    <ProtectedRoute>
+      <NewOrden />
+    </ProtectedRoute>
+  }
+/>
+
+<Route
+  path="/ordenesServicio"
+  element={
+    <ProtectedRoute>
+      <OrdenesServicio />
+    </ProtectedRoute>
+  }
+/>
           <Route
             path="/reportefacturacion"
             element={

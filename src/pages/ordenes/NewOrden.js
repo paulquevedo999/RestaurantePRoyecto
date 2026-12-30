@@ -1,5 +1,5 @@
 // ==========================================================================
-// QSoft | NUEVA ORDEN DE SERVICIO - React + JavaScript + Tailwind CSS
+// QSoft | CREAR Y EDITAR ÓRDENES DE SERVICIO - React + JavaScript + Tailwind CSS
 // Mantiene la pantalla de tres columnas y el plano táctil de mesas aprobado.
 // No usa canvas, jQuery ni las clases de Angular. Reutiliza los servicios
 // Axios, JWT, SweetAlert2, Spinner y React Icons de los módulos anteriores.
@@ -7,7 +7,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 import Swal from "sweetalert2";
 import Spinner from "../../componets/Spinner.js";
@@ -20,12 +20,20 @@ import { serviceOrden } from "../../services/ServiceOrden";
 import { serviceNotas } from "../../services/ServiceNotas";
 import { serviceNotificar } from "../../services/ServiceNotificar";
 import {
-  FaArrowLeft, FaArrowRight, FaCalendarAlt, FaCheck, FaCheckCircle,
+  FaArrowLeft, FaCalendarAlt, FaCheck, FaCheckCircle,
   FaChevronRight, FaClipboardList, FaCommentAlt, FaExclamationTriangle,
   FaFolderOpen, FaListUl, FaMinus, FaPen, FaPlus, FaSave, FaSearch,
   FaShoppingBag, FaSyncAlt, FaTable, FaThLarge, FaTimes, FaTrash,
   FaTruck, FaUser, FaUserPlus, FaUtensils, FaPercentage, FaPrint,
 } from "react-icons/fa";
+
+// Backend original: agrega SOLO las líneas con g:false; NO modifica ni borra.
+// "agregar" funciona con /actualizarOrden/:idorden para órdenes sin impuestos
+// ni descuentos, y conserva intactas todas las líneas existentes.
+// Edición completa: requiere la última ruta /actualizarOrdenCompleta/:idorden
+// integrada en Orden.js del backend. Si aún no está instalada o probada,
+// cambiar temporalmente este valor a "agregar".
+const MODO_ACTUALIZACION = "completo";
 
 // 1. ESTILOS DEL PROYECTO
 const input = "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100 disabled:opacity-60";
@@ -43,7 +51,7 @@ const flag = (v) => v === true || v === 1 || ["1", "si", "sí", "true"].includes
 const normalizar = (v) => texto(v).trim().toLocaleUpperCase("es");
 const fechaHoy = () => new Intl.DateTimeFormat("es-EC", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "America/Guayaquil" }).format(new Date());
 
-function leerSesion() {
+export function leerSesion() {
   try {
     const token = localStorage.getItem("token");
     const d = token ? jwtDecode(token) : null;
@@ -131,6 +139,248 @@ function construirOrden({ sesion, cliente, mesa, detalles, nota, descuento }) {
     impuesto: totales.impuesto, total: totales.total,
     agenc: sesion.agencia, usuario: sesion.usuario,
     cobro: [{ id: 0, valor: 0 }],
+  };
+}
+
+// 2B. DATOS DE EDICIÓN: conserva las líneas e identificadores registrados.
+// El estado de edición es local hasta confirmar la operación HTTP.
+function transformarDetalleExistente(detalle) {
+  return detalle.map((d, i) => {
+    // No sustituir el precio histórico por el precio vigente del catálogo.
+    const precio = numero(d?.precio);
+    const cantidad = numero(d?.cantidad);
+    if (d?.product?.id == null || !Number.isFinite(precio) || precio < 0 ||
+        !Number.isInteger(cantidad) || cantidad < 1) {
+      throw new Error("El detalle de la orden contiene una línea inválida: " + (i + 1));
+    }
+    return { uid: "existente-" + i, original: d, producto: d.product,
+      cantidad, precio, comentario: texto(d.comentario) };
+  });
+}
+
+function serializarDetalleEdicion(detalles) {
+  return detalles.map((d) => {
+    if (d?.producto?.id == null || !Number.isInteger(d.cantidad) || d.cantidad < 1 ||
+        !Number.isFinite(d.precio) || d.precio < 0) throw new Error("Detalle inválido.");
+    // Los datos originales e ID permanecen en las líneas existentes.
+    // Las líneas nuevas usan la misma estructura de la creación de una orden.
+    if (d.original && d.original.id == null) throw new Error("La línea existente no tiene identificador.");
+    return { ...(d.original || {}), product: d.producto,
+      cantidad: d.cantidad, precio: d.precio, comentario: texto(d.comentario),
+      g: !!d.original };
+  });
+}
+
+function estadoBooleano(v) {
+  if (v === true || v === 1 || v === "1" || v === "true") return true;
+  if (v === false || v === 0 || v === "0" || v === "false") return false;
+  return null;
+}
+
+function detalleProtegido(d) {
+  if (!d.original) return false;
+  // No editar registros existentes con el backend anterior. En completo,
+  // bloquear cobrados, procesados o estados que el reporte no informe.
+  return MODO_ACTUALIZACION !== "completo" ||
+    estadoBooleano(d.original.cobrado) !== false ||
+    estadoBooleano(d.original.procesado) !== false;
+}
+
+function revisionDetalle(detalles) {
+  return JSON.stringify(detalles.map((d) => JSON.stringify([
+    idTexto(d.original?.id), idTexto(d.producto?.id),
+    d.cantidad, d.precio, texto(d.comentario),
+    estadoBooleano(d.original?.procesado), estadoBooleano(d.original?.cobrado),
+  ])).sort());
+}
+
+function verificarSoloAgregar(snapshot, detalles) {
+  // Ningún registro previo puede faltar o cambiar; g=true en todos ellos.
+  const existentes = detalles.filter((d) => !!d.original);
+  const nuevos = detalles.filter((d) => !d.original);
+  if (!nuevos.length) throw new Error("No hay productos nuevos por registrar.");
+  if (huellaEdicion(existentes) !== huellaEdicion(snapshot.detalles)) {
+    throw new Error("Tu API actual solo permite agregar productos. No cambies ni retires líneas registradas.");
+  }
+  if (snapshot.detalles.some((d) => estadoBooleano(d.original?.cobrado) !== false)) {
+    throw new Error("La orden tiene líneas cobradas o el backend no informó su estado de cobro.");
+  }
+  // La ruta legacy recalcula subtotal y total como suma bruta. No utilizarla
+  // si podría deshacer un descuento, impuesto u otro ajuste del total.
+  const bruto = calcularOrden(snapshot.detalles, 0).subtotal;
+  const d = numero(snapshot.orden.descuento), i = numero(snapshot.orden.impuesto);
+  const sub = numero(snapshot.orden.subtotal), total = numero(snapshot.orden.total);
+  if ((Number.isFinite(d) && d !== 0) || (Number.isFinite(i) && i !== 0) ||
+      (Number.isFinite(sub) && Math.abs(sub - bruto) > 0.005) ||
+      !Number.isFinite(total) || Math.abs(total - bruto) > 0.005) {
+    throw new Error("La orden contiene descuentos, impuestos o totales diferentes. Usa la ruta de edición completa.");
+  }
+}
+
+function huellaEdicion(detalles, conId = true) {
+  return JSON.stringify(detalles.map((d) => JSON.stringify([
+    conId ? idTexto(d.original?.id) : "", idTexto(d.producto?.id),
+    d.cantidad, d.precio, texto(d.comentario),
+  ])).sort());
+}
+
+function huellaCabecera(orden) {
+  return JSON.stringify([idTexto(orden?.mesa?.id), idTexto(orden?.cliente?.id),
+    numero(orden?.total), numero(orden?.descuento), numero(orden?.impuesto), texto(orden?.nota)]);
+}
+
+function descuentoEdicion(orden) {
+  const d = numero(orden?.descuento);
+  return Number.isFinite(d) && d >= 0 && d <= 100 ? d : null;
+}
+
+export async function cargarOrdenAbierta(agenciaId, ordenId) {
+  // Se valida que la orden todavía está abierta en esta agencia. No se usa
+  // vermesasDisponibles: la mesa de una orden existente puede estar ocupada.
+  const abiertas = lista(await serviceProceso.vermesaafacturar(agenciaId), "órdenes abiertas");
+  const orden = abiertas.find((o) => o?.id != null && idTexto(o.id) === idTexto(ordenId));
+  if (!orden) throw new Error("Esta orden ya no está abierta en tu agencia. Regresa al listado.");
+  if (orden.mesa?.id == null || orden.cliente?.id == null) {
+    throw new Error("La orden no devolvió la mesa o el cliente registrado.");
+  }
+  const detalles = transformarDetalleExistente(lista(
+    await serviceOrden.ReportedetalleOrden(orden.id), "detalle de la orden"));
+  return { orden, detalles };
+}
+
+async function actualizarDetalleExistente(snapshot, detalles) {
+  if (!detalles.length) throw new Error("Una orden abierta no puede quedar vacía.");
+  const ordenId = snapshot.orden.id;
+  const payload = serializarDetalleEdicion(detalles);
+  // Nunca GenerarNewOrden, nunca liberarMesa, nunca notificarNuevaOrden.
+  if (MODO_ACTUALIZACION === "completo") {
+    if (snapshot.detalles.some((d) => !d.original?.id ||
+        estadoBooleano(d.original.cobrado) === null ||
+        estadoBooleano(d.original.procesado) === null)) {
+      throw new Error("El reporte debe incluir id, cobrado y procesado para todas las líneas.");
+    }
+    return serviceOrden.ActualizarOrdenCompleta(ordenId, {
+      revision: revisionDetalle(snapshot.detalles),
+      detalle: payload,
+    });
+  }
+  if (MODO_ACTUALIZACION !== "agregar") throw new Error("Modo de actualización no reconocido.");
+  verificarSoloAgregar(snapshot, detalles);
+  // El backend actual necesita TODAS las líneas para calcular el total.
+  // g:true en antiguas; g:false en nuevas. Enviar solo nuevas bajaría el total.
+  return serviceOrden.ActualizarOrden(ordenId, payload);
+}
+
+async function verificarActualizacionGuardada(agenciaId, ordenId, detalles, descuento, respuesta) {
+  // El listado de abiertas puede omitir el porcentaje. La ruta completa
+  // devuelve descuento y total al confirmar la transacción.
+  const descuentoConfirmado = descuentoEdicion(respuesta) ?? descuento ?? 0;
+  const esperado = calcularOrden(detalles, descuentoConfirmado);
+  let confirma;
+  // La ruta legacy actual responde antes de que termine bulkCreate.
+  // Se relee de forma acotada; jamás se repite el PUT automáticamente.
+  const intentos = MODO_ACTUALIZACION === "agregar" ? 4 : 1;
+  for (let i = 0; i < intentos; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, i * 300));
+    confirma = await cargarOrdenAbierta(agenciaId, ordenId);
+    const total = numero(confirma.orden.total);
+    if (huellaEdicion(confirma.detalles, false) === huellaEdicion(detalles, false) &&
+        Number.isFinite(total) && Math.abs(total - esperado.total) < 0.005) return confirma;
+  }
+  return null;
+}
+
+// Comanda adicional: se comparan las líneas registradas antes de guardar
+// con las líneas confirmadas después. No comparar por nombre del producto:
+// puede repetirse en la misma orden con comentarios independientes.
+function detalleAdicionalConfirmado(antes, despues, borrador) {
+  const mapear = (filas) => {
+    const mapa = new Map();
+    for (const d of filas) {
+      const id = idTexto(d.original?.id);
+      if (!id || id === "0" || mapa.has(id)) {
+        throw new Error("No se identificaron de forma única las líneas registradas.");
+      }
+      mapa.set(id, d);
+    }
+    return mapa;
+  };
+  const previos = mapear(antes);
+  const confirmados = mapear(despues);
+  const conservados = mapear(borrador.filter((d) => !!d.original));
+  const nuevosEsperados = borrador.filter((d) => !d.original);
+  const nuevosConfirmados = despues.filter((d) => !previos.has(idTexto(d.original.id)));
+
+  // Si no se puede atribuir una línea nueva a este guardado, no imprimirla.
+  if (huellaEdicion(nuevosConfirmados, false) !== huellaEdicion(nuevosEsperados, false)) {
+    throw new Error("Las líneas nuevas confirmadas no coinciden con las añadidas.");
+  }
+  for (const [id, esperado] of conservados) {
+    const previo = previos.get(id);
+    const actual = confirmados.get(id);
+    if (!previo || !actual || huellaEdicion([actual]) !== huellaEdicion([esperado])) {
+      throw new Error("No coincide una de las líneas conservadas.");
+    }
+    if (idTexto(previo.producto.id) !== idTexto(actual.producto.id) || previo.precio !== actual.precio) {
+      throw new Error("Cambió el producto o precio histórico del detalle.");
+    }
+  }
+  for (const id of previos.keys()) {
+    if (!conservados.has(id) && confirmados.has(id)) {
+      throw new Error("No se confirmó el retiro de una línea.");
+    }
+  }
+
+  // Si se aumentó la cantidad, imprimir solo la diferencia positiva.
+  // Una reducción o un cambio de comentario no crea una comanda adicional.
+  return despues.flatMap((actual) => {
+    const anterior = previos.get(idTexto(actual.original.id));
+    const cantidad = anterior ? actual.cantidad - anterior.cantidad : actual.cantidad;
+    return cantidad > 0 ? [{ ...actual, cantidad }] : [];
+  });
+}
+
+function crearTicketAdicional(antes, confirmado, borrador, sesion) {
+  const adicionales = detalleAdicionalConfirmado(antes.detalles, confirmado.detalles, borrador);
+  if (!adicionales.length) return null;
+  // Se muestran únicamente importes brutos de lo añadido; no el total ni
+  // los descuentos de toda la cuenta, que se reservan para la precuenta.
+  const subtotal = calcularOrden(adicionales, 0).subtotal;
+  return {
+    modo: "adicional", referencia: referenciaTicket(confirmado.orden),
+    fecha: new Date().toISOString(),
+    orden: {
+      ...confirmado.orden,
+      agenc: confirmado.orden.agenc || sesion.agencia,
+      usuario: sesion.usuario,
+      detalle: serializarDetalleEdicion(adicionales),
+      subtotal, descuento: 0, impuesto: 0, total: subtotal, nota: "",
+    },
+  };
+}
+
+export function crearTicketExistente(snapshot, sesion, modo = "consulta") {
+  // Solo datos registrados; nunca imprimir un borrador como orden guardada.
+  const orden = snapshot.orden;
+  const descuento = descuentoEdicion(orden);
+  const total = numero(orden.total);
+  if (!Number.isFinite(total) || total < 0) throw new Error("El backend no devolvió el total registrado.");
+  const calculado = calcularOrden(snapshot.detalles, descuento ?? 0);
+  const subtotal = numero(orden.subtotal);
+  const impuesto = numero(orden.impuesto);
+  return {
+    modo, referencia: referenciaTicket(orden), fecha: new Date().toISOString(),
+    orden: {
+      ...orden,
+      agenc: orden.agenc || sesion.agencia,
+      // No atribuir la orden a otro usuario si no se conoce el creador.
+      usuario: orden.usuario || {},
+      detalle: serializarDetalleEdicion(snapshot.detalles),
+      subtotal: Number.isFinite(subtotal) && subtotal >= 0 ? subtotal : calculado.subtotal,
+      descuento: descuento ?? 0, impuesto: Number.isFinite(impuesto) ? impuesto : 0,
+      total,
+    },
+    descuentoDesconocido: descuento == null,
   };
 }
 
@@ -292,7 +542,7 @@ function TarjetaProceso({ item, seleccionado, onClick, plano = false }) {
 
 function SelectorMesas({ agenciaId, actual, onSelect, onClose }) {
   const [items, setItems] = useState([]);
-  const [seleccion, setSeleccion] = useState(actual ? idTexto(actual.id) : "");
+  const seleccion = actual ? idTexto(actual.id) : "";
   const [tipo, setTipo] = useState("TODOS");
   const [q, setQ] = useState("");
   const [vista, setVista] = useState("plano");
@@ -317,7 +567,6 @@ function SelectorMesas({ agenciaId, actual, onSelect, onClose }) {
         } else setAvisoPlano("Solo se muestran procesos disponibles.");
         const next = combinarProcesos(todos, disp);
         setItems(next);
-        setSeleccion((old) => next.some((m) => m.disponible && idTexto(m.proceso.id) === old) ? old : "");
       } catch (e) { setError(errorTexto(e)); }
     }).finally(() => { if (vigente) setCargando(false); });
     return () => { vigente = false; };
@@ -328,12 +577,17 @@ function SelectorMesas({ agenciaId, actual, onSelect, onClose }) {
     normalizar(m.proceso.nombre).includes(normalizar(q))), [items, tipo, q]);
   const plano = useMemo(() => geometriaPlano(filtrados), [filtrados]);
   const vistaReal = plano.solapado ? "lista" : vista;
-  const sel = items.find((m) => m.disponible && idTexto(m.proceso.id) === seleccion);
+  // Un toque selecciona el objeto de la lista de disponibles y cierra el modal.
+  // No se modifica la disponibilidad del servidor hasta guardar la nueva orden.
+  function seleccionarDirecto(item) {
+    if (cargando || error || !item.disponible) return;
+    onSelect(item.original);
+  }
   const disponibles = items.filter((m) => m.disponible).length;
   const ocupadas = items.filter((m) => m.ocupado).length;
   const noDisponibles = items.length - disponibles - ocupadas;
   return (
-    <Modal title="Seleccionar mesa o servicio" subtitle="Nueva orden de servicio" onClose={onClose} wide>
+    <Modal title="Seleccionar mesa o servicio" subtitle="Toca una mesa o servicio disponible para seleccionarlo" onClose={onClose} wide>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="mb-2 text-xs font-semibold text-slate-500">Tipo de atención</p>
@@ -349,14 +603,14 @@ function SelectorMesas({ agenciaId, actual, onSelect, onClose }) {
       </div>
       {error && <ErrorBanner text={error} retry={() => setReload((n) => n + 1)} />}
       {avisoPlano && <p className="mb-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">{avisoPlano}</p>}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_285px]">
+      <div>
         <section className={panel + " overflow-hidden bg-slate-50"}>
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-3">
             <h3 className="font-bold text-slate-800">Plano del local</h3>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
-              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-teal-600" /> Disponibles</span>
-              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-rose-500" /> Ocupadas</span>
-              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-400" /> No disponibles</span>
+              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-teal-600" /> {disponibles} disponibles</span>
+              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-rose-500" /> {ocupadas} ocupadas</span>
+              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-400" /> {noDisponibles} no disponibles</span>
             </div>
             <div className="hidden gap-1 sm:flex">
               <button type="button" aria-pressed={vistaReal === "plano"} disabled={plano.solapado} onClick={() => setVista("plano")} className={vistaReal === "plano" ? primary : btn}><FaThLarge /> Plano</button>
@@ -369,35 +623,16 @@ function SelectorMesas({ agenciaId, actual, onSelect, onClose }) {
               <div className={(vistaReal === "plano" ? "hidden sm:block" : "hidden") + " max-h-[53vh] overflow-auto"}>
                 <div className="relative bg-slate-50" style={{ width: plano.width, height: plano.height, backgroundImage: "radial-gradient(#dce5e7 1px, transparent 1px)", backgroundSize: "20px 20px" }}>
                   {plano.puntos.map((m) => <div key={m.proceso.id} className="absolute" style={{ left: m.x * plano.escala + 10, top: m.y * plano.escala + 10 }}>
-                    <TarjetaProceso item={m} plano seleccionado={idTexto(m.proceso.id) === seleccion} onClick={() => setSeleccion(idTexto(m.proceso.id))} />
+                    <TarjetaProceso item={m} plano seleccionado={m.disponible && idTexto(m.proceso.id) === seleccion} onClick={() => seleccionarDirecto(m)} />
                   </div>)}
                 </div>
               </div>
               <div className={(vistaReal === "lista" ? "grid" : "grid sm:hidden") + " max-h-[53vh] grid-cols-2 gap-2 overflow-auto p-3 sm:grid-cols-3 xl:grid-cols-5"}>
-                {filtrados.map((m) => <TarjetaProceso key={m.proceso.id} item={m} seleccionado={idTexto(m.proceso.id) === seleccion} onClick={() => setSeleccion(idTexto(m.proceso.id))} />)}
+                {filtrados.map((m) => <TarjetaProceso key={m.proceso.id} item={m} seleccionado={m.disponible && idTexto(m.proceso.id) === seleccion} onClick={() => seleccionarDirecto(m)} />)}
               </div>
             </>
           ) : <Vacio Icon={FaTable} title={error ? "No se pudo cargar la disponibilidad" : "No hay mesas o servicios"} detail={q ? "Prueba con otra búsqueda." : "Actualiza para consultar nuevamente."} />}
         </section>
-        <aside className={panel + " self-start space-y-3 p-4"}>
-          <h3 className="font-bold text-slate-900">Selección actual</h3>
-          {sel ? (
-            <>
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 p-5 text-center">
-                <MesaIcono tipo={tipoProceso(sel.proceso)} />
-                <p className="break-words text-xl font-bold text-teal-900">{sel.proceso.nombre}</p>
-                <span className="flex items-center gap-1 text-xs font-semibold text-teal-700"><FaCheckCircle /> Disponible</span>
-              </div>
-              <p className="flex justify-between gap-2 text-xs text-slate-500">Tipo de servicio <strong className="text-slate-800">{tipoProceso(sel.proceso)}</strong></p>
-              <button type="button" className={primary + " w-full"} disabled={cargando || !!error} onClick={() => onSelect(sel.proceso)}>Seleccionar servicio <FaArrowRight /></button>
-              <button type="button" className={btn + " w-full"} onClick={() => setSeleccion("")}>Cancelar selección</button>
-            </>
-          ) : <Vacio Icon={FaTable} title="Elige una ubicación" detail="Selecciona una mesa o servicio disponible." />}
-        </aside>
-      </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs font-semibold text-slate-600">
-        <div className="flex flex-wrap gap-4"><span className="text-teal-700">{disponibles} disponibles</span><span className="text-rose-600">{ocupadas} ocupadas</span>{noDisponibles > 0 && <span>{noDisponibles} no disponibles</span>}</div>
-        <button type="button" className={btn} onClick={onClose}>Cerrar</button>
       </div>
     </Modal>
   );
@@ -632,6 +867,13 @@ function construirHtmlTicket(ticket, papel = 80, controles = false) {
   const subtotal = Number(orden.subtotal);
   const descuento = Number(orden.descuento);
   const valorDescuento = Math.round((subtotal * descuento / 100 + Number.EPSILON) * 100) / 100;
+  const adicional = ticket.modo === "adicional";
+  const precuenta = ticket.modo === "precuenta" || ticket.modo === "consulta";
+  const titulo = adicional ? "COMANDA ADICIONAL" : precuenta ? "PRECUENTA" : "ORDEN DE SERVICIO";
+  const impuesto = Number(orden.impuesto) || 0;
+  // El listado no siempre informa descuento/impuesto; no inventar su tipo.
+  // El importe registrado de la orden es la fuente del total de la precuenta.
+  const ajuste = Math.round((Number(orden.total) - (subtotal - valorDescuento + impuesto)) * 100) / 100;
   const cabecera = agencia.nombreComercial || agencia.razonSocial || "Orden de servicio";
   const fecha = new Intl.DateTimeFormat("es-EC", {
     dateStyle: "short", timeStyle: "short", timeZone: "America/Guayaquil",
@@ -686,10 +928,10 @@ function construirHtmlTicket(ticket, papel = 80, controles = false) {
         ${agencia.direccionSucursal || agencia.direccionMatriz ? `<p>${e(agencia.direccionSucursal || agencia.direccionMatriz)}</p>` : ""}
         ${agencia.telefono ? `<p>Tel: ${e(agencia.telefono)}</p>` : ""}
         <hr class="linea">
-        <h2>ORDEN DE SERVICIO</h2>
+        <h2>${titulo}</h2>
         ${ticket.referencia ? `<p>Orden: ${e(ticket.referencia)}</p>` : ""}
       </header>
-      ${info("Fecha", fecha)}
+      ${info(precuenta || adicional ? "Impresión" : "Fecha", fecha)}
       ${info("Mesa / servicio", orden.mesa?.nombre)}
       ${info("Cliente", cliente)}
       ${info("Identificación", orden.cliente?.cedula)}
@@ -699,14 +941,16 @@ function construirHtmlTicket(ticket, papel = 80, controles = false) {
       ${items}
       <hr class="linea">
       <section class="totales">
-        <div class="fila"><span>Subtotal</span><strong>${e(formatMoney(subtotal))}</strong></div>
-        ${descuento > 0 ? `<div class="fila"><span>Descuento (${e(descuento)}%)</span><strong>-${e(formatMoney(valorDescuento))}</strong></div>` : ""}
-        ${Number(orden.impuesto) > 0 ? `<div class="fila"><span>Impuestos</span><strong>${e(formatMoney(orden.impuesto))}</strong></div>` : ""}
-        <div class="fila total"><span>TOTAL</span><strong>${e(formatMoney(orden.total))}</strong></div>
+        ${adicional ? "" : `<div class="fila"><span>Subtotal</span><strong>${e(formatMoney(subtotal))}</strong></div>`}
+        ${!adicional && !ticket.descuentoDesconocido && descuento > 0 ? `<div class="fila"><span>Descuento (${e(descuento)}%)</span><strong>-${e(formatMoney(valorDescuento))}</strong></div>` : ""}
+        ${!adicional && impuesto > 0 ? `<div class="fila"><span>Impuestos</span><strong>${e(formatMoney(impuesto))}</strong></div>` : ""}
+        ${precuenta && Math.abs(ajuste) >= 0.01 ? `<div class="fila"><span>Ajuste registrado</span><strong>${e(formatMoney(ajuste))}</strong></div>` : ""}
+        <div class="fila total"><span>${adicional ? "IMPORTE AGREGADO" : precuenta ? "TOTAL ORDEN" : "TOTAL"}</span><strong>${e(formatMoney(orden.total))}</strong></div>
+        ${adicional ? '<p class="pie">Únicamente cantidades añadidas. No incluye descuentos de la orden.</p>' : ""}
       </section>
       ${orden.nota ? `<p class="comentario"><b>Nota:</b> ${e(orden.nota)}</p>` : ""}
       <hr class="linea"><footer class="centro pie">
-        <p>Comprobante interno de la orden.</p><p>No es factura ni constancia de pago.</p>
+        <p>${adicional ? "Comanda interna de productos adicionales." : precuenta ? "Precuenta para revisión del cliente." : "Comprobante interno de la orden."}</p><p>No es factura ni constancia de pago.</p>
       </footer>
     </article></body></html>`;
 }
@@ -740,7 +984,7 @@ function imprimirTicket(ticket, papel, frame) {
   frame.contentWindow.print();
 }
 
-function TicketGuardado({ ticket, onClose }) {
+export function TicketGuardado({ ticket, onClose, onVerOrdenes }) {
   const [papel, setPapel] = useState(() => {
     try { return localStorage.getItem("qsoft.ticket.papel") === "58" ? 58 : 80; }
     catch { return 80; }
@@ -756,10 +1000,13 @@ function TicketGuardado({ ticket, onClose }) {
     catch (e) { alertaError("No se pudo abrir la impresión", e); }
   }
 
-  return <Modal title="Orden guardada" subtitle="Ticket de la orden de servicio" onClose={onClose}>
+  const consulta = ticket.modo === "consulta" || ticket.modo === "precuenta";
+  const actualizada = ticket.modo === "adicional";
+  const titulo = consulta ? "Precuenta" : actualizada ? "Comanda adicional" : "Orden guardada";
+  return <Modal title={titulo} subtitle={consulta ? "Detalle completo registrado" : actualizada ? "Solo productos y cantidades agregados" : "Ticket de la orden de servicio"} onClose={onClose}>
     <div className="space-y-4">
       <div className="flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm font-semibold text-teal-800">
-        <FaCheckCircle className="shrink-0" /> La orden fue registrada correctamente{ticket.referencia ? " · N.º " + ticket.referencia : ""}.
+        <FaCheckCircle className="shrink-0" /> {consulta ? "Precuenta de la orden registrada; no incluye cambios sin guardar" : actualizada ? "Orden actualizada. Solo se imprimirán las cantidades añadidas" : "La orden fue registrada correctamente"}{ticket.referencia ? " · N.º " + ticket.referencia : ""}.
       </div>
       {ticket.errorNotifica && <ErrorBanner text={"La orden está guardada, pero no se envió la notificación: " + ticket.errorNotifica} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -773,16 +1020,39 @@ function TicketGuardado({ ticket, onClose }) {
         className="h-[40vh] min-h-[240px] w-full rounded-lg border border-slate-200 bg-slate-100" />
       <p className="text-xs text-slate-500">Selecciona la impresora térmica y el mismo tamaño de papel en el diálogo de impresión. Usa escala 100 % y desactiva encabezados y pies de página.</p>
       <div className="flex flex-col-reverse gap-2 border-t pt-3 sm:flex-row sm:justify-end">
-        <button type="button" className={btn} onClick={onClose}><FaArrowLeft /> Menú principal</button>
-        <button type="button" className={primary} onClick={imprimir}><FaPrint /> Imprimir ticket</button>
+        <button type="button" className={btn} onClick={onClose}><FaArrowLeft /> {ticket.modo === "precuenta" ? "Cerrar precuenta" : consulta ? "Volver a la orden" : actualizada ? "Volver al listado" : "Menú principal"}</button>
+        {!consulta && !actualizada && onVerOrdenes && <button type="button" className={btn} onClick={onVerOrdenes}><FaClipboardList /> Ver órdenes</button>}
+        <button type="button" className={primary} onClick={imprimir}><FaPrint /> {consulta ? "Imprimir precuenta" : actualizada ? "Imprimir adicional" : "Imprimir ticket"}</button>
       </div>
     </div>
   </Modal>;
 }
 
+// Tarjetas compactas: una sola acción por dato en una orden nueva.
+// En edición, mesa y cliente se mantienen como información de solo lectura.
+function DatoOrden({ Icon, label, valor, editable, disabled, onClick }) {
+  const contenido = <>
+    <Icon aria-hidden="true" className="shrink-0 text-base text-teal-700" />
+    <span className="min-w-0 flex-1">
+      <span className="block text-[11px] font-semibold text-slate-500">{label}</span>
+      <span className="block break-words text-sm font-bold text-slate-800">{valor || "Por seleccionar"}</span>
+    </span>
+  </>;
+  const estilo = "flex min-h-[60px] min-w-0 items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left";
+  if (!editable) return <div className={estilo}>{contenido}</div>;
+  return <button type="button" disabled={disabled} onClick={onClick} aria-label={label + ": " + (valor || "Por seleccionar") + ". Seleccionar"}
+    className={estilo + " hover:border-teal-400 hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 disabled:cursor-not-allowed disabled:opacity-50"}>
+    {contenido}<FaChevronRight aria-hidden="true" className="shrink-0 text-xs text-slate-400" />
+  </button>;
+}
+
 // 7. PANTALLA PRINCIPAL DE ÓRDENES
-function ModuloOrden({ sesion }) {
+function ModuloOrden({ sesion, snapshot = null, onRecargarEdicion }) {
   const navigate = useNavigate();
+  const modoEdicion = !!snapshot;
+  const rutaSalida = modoEdicion ? "/ordenesServicio" : "/dashboard";
+  const descuentoGuardado = descuentoEdicion(snapshot?.orden);
+  const [edicionIncierta, setEdicionIncierta] = useState(false);
   const [categorias, setCategorias] = useState([]);
   const [categoriaId, setCategoriaId] = useState("");
   const [productos, setProductos] = useState([]);
@@ -793,16 +1063,24 @@ function ModuloOrden({ sesion }) {
   const [errorProductos, setErrorProductos] = useState("");
   const [recargarCategorias, setRecargarCategorias] = useState(0);
   const [recargarProductos, setRecargarProductos] = useState(0);
-  const [cliente, setCliente] = useState(null);
-  const [mesa, setMesa] = useState(null);
-  const [detalles, setDetalles] = useState([]);
-  const [descuento, setDescuento] = useState(0);
-  const [nota, setNota] = useState("");
+  const [cliente, setCliente] = useState(() => snapshot?.orden.cliente ?? null);
+  const [mesa, setMesa] = useState(() => snapshot?.orden.mesa ?? null);
+  const [detalles, setDetalles] = useState(() => snapshot?.detalles ?? []);
+  const [descuento, setDescuento] = useState(() => descuentoGuardado ?? 0);
+  const [nota, setNota] = useState(() => texto(snapshot?.orden.nota));
   const [modal, setModal] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [ticket, setTicket] = useState(null);
   const registroGuardadoRef = useRef(false);
-  const bloqueado = guardando || !!ticket;
+  const bloqueado = guardando || !!ticket || edicionIncierta;
+  const hayCambios = modoEdicion && huellaEdicion(detalles) !== huellaEdicion(snapshot.detalles);
+  const errorModoAgregar = useMemo(() => {
+    if (!modoEdicion || MODO_ACTUALIZACION !== "agregar" || !hayCambios) return "";
+    try { verificarSoloAgregar(snapshot, detalles); return ""; }
+    catch (e) { return errorTexto(e); }
+  }, [modoEdicion, snapshot, detalles, hayCambios]);
+  const puedeGuardar = !bloqueado && detalles.length > 0 &&
+    (!modoEdicion || (hayCambios && !errorModoAgregar));
   const secuencia = useRef(0);
   const guardandoRef = useRef(false);
 
@@ -842,17 +1120,53 @@ function ModuloOrden({ sesion }) {
     setProductos([]); setBusqueda(""); setCategoriaId(idTexto(id)); setCargandoProductos(true);
   }
   function agregar(p) {
-    if (guardandoRef.current || registroGuardadoRef.current || cargandoProductos) return;
+    if (guardandoRef.current || registroGuardadoRef.current || edicionIncierta || cargandoProductos) return;
     const precio = numero(p.precio);
     if (!Number.isFinite(precio) || precio < 0) { aviso("Precio incorrecto", "El producto no dispone de un precio válido."); return; }
-    const uid = ++secuencia.current;
+    const uid = "nuevo-" + (++secuencia.current);
     // Se conserva una línea por toque, igual al Angular (permite comentarios distintos).
     setDetalles((prev) => [...prev, { uid, producto: p, precio, cantidad: 1, comentario: "" }]);
   }
   function cambiarCantidad(uid, delta) {
-    if (guardandoRef.current || registroGuardadoRef.current) return;
-    setDetalles((prev) => prev.flatMap((d) => d.uid !== uid ? [d] :
-      d.cantidad + delta < 1 ? [] : [{ ...d, cantidad: d.cantidad + delta }]));
+    if (guardandoRef.current || registroGuardadoRef.current || edicionIncierta) return;
+    setDetalles((prev) => prev.flatMap((d) => d.uid !== uid || (modoEdicion && detalleProtegido(d)) ? [d] :
+      d.cantidad + delta < 1 ? (modoEdicion ? [d] : []) : [{ ...d, cantidad: d.cantidad + delta }]));
+  }
+  async function quitarDetalle(d) {
+    if (bloqueado || guardandoRef.current || registroGuardadoRef.current) return;
+    if (modoEdicion && detalleProtegido(d)) return;
+    if (modoEdicion && d.original) {
+      const r = await Swal.fire({ title: "¿Quitar producto registrado?",
+        text: d.producto.nombre + ". El retiro quedará en el borrador hasta guardar los cambios.",
+        icon: "question", showCancelButton: true, confirmButtonText: "Quitar", cancelButtonText: "Cancelar" });
+      if (!r.isConfirmed || guardandoRef.current || registroGuardadoRef.current) return;
+    }
+    setDetalles((prev) => prev.filter((x) => x.uid !== d.uid));
+  }
+  async function recargarEdicion() {
+    if (guardandoRef.current) return;
+    if (hayCambios && !edicionIncierta) {
+      const r = await Swal.fire({ title: "¿Recargar orden?", text: "Se descartarán los cambios locales.",
+        icon: "question", showCancelButton: true, confirmButtonText: "Recargar", cancelButtonText: "Cancelar" });
+      if (!r.isConfirmed) return;
+    }
+    onRecargarEdicion?.();
+  }
+  async function imprimirRegistrada() {
+    if (!modoEdicion || guardandoRef.current || edicionIncierta) return;
+    guardandoRef.current = true; setGuardando(true);
+    try {
+      // Volver a consultar antes de reimprimir para no usar un registro viejo.
+      const vigente = await cargarOrdenAbierta(sesion.agenciaId, snapshot.orden.id);
+      if (revisionDetalle(vigente.detalles) !== revisionDetalle(snapshot.detalles) ||
+          huellaCabecera(vigente.orden) !== huellaCabecera(snapshot.orden)) {
+        setEdicionIncierta(true);
+        await aviso("Orden modificada", "Recarga la orden antes de imprimir o continuar editando.");
+        return;
+      }
+      setTicket(crearTicketExistente(vigente, sesion, "consulta"));
+    } catch (e) { await alertaError("No se pudo consultar el ticket registrado", e); }
+    finally { guardandoRef.current = false; setGuardando(false); }
   }
   function seleccionarMesa(p) {
     setMesa(p); setModal(null);
@@ -863,14 +1177,66 @@ function ModuloOrden({ sesion }) {
 
   async function salir() {
     if (guardandoRef.current || registroGuardadoRef.current) return;
-    if (detalles.length || cliente || mesa || nota || descuento) {
+    const pendientes = modoEdicion ? hayCambios && !edicionIncierta : detalles.length || cliente || mesa || nota || descuento;
+    if (pendientes) {
       const r = await Swal.fire({ title: "¿Salir de la orden?", text: "Se perderán los cambios que no has guardado.", icon: "question", showCancelButton: true, confirmButtonText: "Salir", cancelButtonText: "Continuar" });
       if (!r.isConfirmed) return;
     }
-    navigate("/dashboard");
+    navigate(rutaSalida);
+  }
+
+  async function guardarCambios() {
+    if (!modoEdicion || !puedeGuardar ||
+        guardandoRef.current || registroGuardadoRef.current) return;
+    guardandoRef.current = true; setGuardando(true);
+    let envio = false;
+    try {
+      const r = await Swal.fire({ title: MODO_ACTUALIZACION === "agregar" ? "¿Agregar productos a esta orden?" : "¿Actualizar la orden registrada?",
+        text: MODO_ACTUALIZACION === "agregar" ? "Se registrarán solo los productos nuevos, conservando las líneas anteriores." : "Se aplicará el nuevo detalle sin generar una segunda orden.",
+        icon: "question", showCancelButton: true, confirmButtonText: "Guardar cambios", cancelButtonText: "Cancelar" });
+      if (!r.isConfirmed) return;
+      const vigente = await cargarOrdenAbierta(sesion.agenciaId, snapshot.orden.id);
+      if (revisionDetalle(vigente.detalles) !== revisionDetalle(snapshot.detalles) ||
+          huellaCabecera(vigente.orden) !== huellaCabecera(snapshot.orden)) {
+        setEdicionIncierta(true);
+        await aviso("Orden modificada en otro terminal", "Recarga la orden antes de continuar.");
+        return;
+      }
+      if (MODO_ACTUALIZACION === "agregar") verificarSoloAgregar(vigente, detalles);
+      envio = true;
+      const respuesta = await actualizarDetalleExistente(vigente, detalles);
+      // Consulta posterior: verificar la escritura y los totales que calculó
+      // el backend, en lugar de emitir un ticket de un borrador.
+      const confirma = await verificarActualizacionGuardada(sesion.agenciaId, snapshot.orden.id, detalles, descuentoGuardado, respuesta);
+      if (!confirma) {
+        setEdicionIncierta(true);
+        await aviso("La respuesta no coincide", "Recarga y verifica el detalle antes de hacer otra modificación.");
+        return;
+      }
+      registroGuardadoRef.current = true;
+      try {
+        const adicional = crearTicketAdicional(vigente, confirma, detalles, sesion);
+        if (adicional) {
+          setTicket(adicional);
+        } else {
+          await Swal.fire("Orden actualizada", "No hay cantidades agregadas. No se generará una comanda adicional.", "success");
+          navigate("/ordenesServicio");
+        }
+      } catch (e) {
+        await Swal.fire("Orden actualizada", "Se verificaron los productos, pero no fue posible crear el ticket. " + errorTexto(e), "warning");
+        navigate("/ordenesServicio");
+      }
+      setModal(null);
+    } catch (err) {
+      if (envio) {
+        setEdicionIncierta(true);
+        await aviso("No se pudo confirmar la actualización", errorTexto(err) + ". Recarga el detalle para evitar duplicaciones.");
+      } else await alertaError("No se pudo verificar la orden", err);
+    } finally { guardandoRef.current = false; setGuardando(false); }
   }
 
   async function guardarOrden() {
+    if (modoEdicion) { await guardarCambios(); return; }
     if (guardandoRef.current || registroGuardadoRef.current) return;
     let payload;
     try { payload = construirOrden({ sesion, cliente, mesa, detalles, nota, descuento }); }
@@ -912,27 +1278,44 @@ function ModuloOrden({ sesion }) {
   return (
     <div className="min-h-screen min-w-0 bg-slate-100 text-slate-800">
       <header className="flex flex-wrap items-center justify-between gap-2 bg-[#142234] px-4 py-3 text-white">
-        <div className="flex flex-wrap items-center gap-3"><span className="flex items-center gap-2 text-sm font-bold uppercase"><FaClipboardList /> Orden de servicio</span><span className="flex items-center gap-2 text-xs capitalize text-slate-300 sm:text-sm"><FaCalendarAlt /> {fechaHoy()}</span></div>
-        <span className="text-xs font-semibold text-slate-300">QSoft</span>
+        <div className="flex flex-wrap items-center gap-3"><span className="flex items-center gap-2 text-sm font-bold uppercase"><FaClipboardList /> {modoEdicion ? "Editar orden #" + (referenciaTicket(snapshot.orden) || snapshot.orden.id) : "Nueva orden de servicio"}</span><span className="flex items-center gap-2 text-xs capitalize text-slate-300 sm:text-sm"><FaCalendarAlt /> {fechaHoy()}</span></div>
+        <div className="flex flex-wrap items-center gap-2">
+        {!modoEdicion && <button type="button" onClick={salir} disabled={guardando || !!ticket}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/20 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-40"><FaArrowLeft /> Menú principal</button>}
+        <button type="button" onClick={async () => {
+          if (modoEdicion) { await salir(); return; }
+          if (detalles.length || mesa || cliente || nota || descuento) {
+            const r = await Swal.fire({ title: "¿Ver órdenes abiertas?", text: "La nueva orden en preparación no quedará guardada.", icon: "question", showCancelButton: true, confirmButtonText: "Ir al listado", cancelButtonText: "Cancelar" });
+            if (!r.isConfirmed) return;
+          }
+          navigate("/ordenesServicio");
+        }} disabled={guardando || !!ticket} className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"><FaListUl /> {modoEdicion ? "Volver a órdenes" : "Órdenes abiertas"}</button>
+        </div>
       </header>
 
+      {modoEdicion && <div className="mx-auto flex max-w-[1920px] flex-wrap items-center justify-between gap-2 px-3 pt-3">
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-slate-800">Orden registrada</p>
+          <p className="text-xs text-slate-500">{hayCambios ? "Cambios locales sin guardar" : "Detalle actual de la orden"}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={btn} disabled={guardando || !!ticket} onClick={recargarEdicion}><FaSyncAlt /> Recargar orden</button>
+          <button type="button" className={btn} disabled={bloqueado} onClick={imprimirRegistrada}><FaPrint /> Precuenta</button>
+          {hayCambios && <button type="button" className={btn} disabled={bloqueado} onClick={() => setDetalles(snapshot.detalles)}>Restablecer</button>}
+        </div>
+        {MODO_ACTUALIZACION === "agregar" && <p role="status" className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><FaPlus className="mr-2 inline" /> Modo de ampliación: puedes agregar productos nuevos. Las líneas registradas se conservan intactas.</p>}
+        {errorModoAgregar && <div className="w-full"><ErrorBanner text={errorModoAgregar} /></div>}
+        {edicionIncierta && <div className="w-full"><ErrorBanner text="El estado de la orden debe verificarse. Usa Recargar orden antes de continuar." /></div>}
+      </div>}
       <main className="mx-auto grid min-w-0 max-w-[1920px] grid-cols-1 gap-3 p-2 md:grid-cols-[minmax(300px,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(350px,500px)_minmax(210px,290px)_minmax(0,1fr)] sm:p-3">
         {/* COLUMNA IZQUIERDA: acciones y detalle del pedido. */}
         <aside className={panel + " order-1 overflow-hidden md:row-span-2 xl:row-span-1"}>
-          <div className="grid grid-cols-2 gap-2 bg-slate-100 p-2 sm:grid-cols-4">
-            {[
-              { label: "Mesa", Icon: FaTable, bg: "bg-slate-500 hover:bg-slate-600", fn: () => setModal({ tipo: "mesa" }) },
-              { label: "Grabar", Icon: FaSave, bg: "bg-green-600 hover:bg-green-700", fn: guardarOrden },
-              { label: "Cliente", Icon: FaUser, bg: "bg-fuchsia-600 hover:bg-fuchsia-700", fn: () => setModal({ tipo: "cliente" }) },
-              { label: "Salir", Icon: FaArrowLeft, bg: "bg-red-600 hover:bg-red-700", fn: salir },
-            ].map(({ label, Icon, bg, fn }) => <button key={label} type="button" onClick={fn} disabled={bloqueado} className={"flex min-h-[88px] flex-col items-center justify-center gap-2 rounded-lg p-2 text-xs font-bold uppercase text-white disabled:opacity-45 " + bg}><Icon className="text-2xl" /> {label}</button>)}
-          </div>
-          <div className="space-y-2 border-b border-slate-200 p-3">
+          <div className="space-y-3 border-b border-slate-200 p-3">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button type="button" disabled={bloqueado} onClick={() => setModal({ tipo: "mesa" })} className="flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 text-left hover:border-teal-400"><FaTable className="shrink-0 text-teal-700" /><span className="min-w-0"><span className="block text-[10px] font-semibold text-slate-500">Mesa / servicio</span><span className="block truncate text-xs font-bold">{mesa?.nombre || "Por seleccionar"}</span></span></button>
-              <button type="button" disabled={bloqueado} onClick={() => setModal({ tipo: "cliente" })} className="flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 text-left hover:border-teal-400"><FaUser className="shrink-0 text-teal-700" /><span className="min-w-0"><span className="block text-[10px] font-semibold text-slate-500">Cliente</span><span className="block truncate text-xs font-bold">{cliente ? cliente.nombre + " " + texto(cliente.apellido) : "Por seleccionar"}</span></span></button>
+              <DatoOrden Icon={FaTable} label="Mesa / servicio" valor={mesa?.nombre} editable={!modoEdicion} disabled={bloqueado} onClick={() => setModal({ tipo: "mesa" })} />
+              <DatoOrden Icon={FaUser} label="Cliente" valor={cliente ? (texto(cliente.nombre) + " " + texto(cliente.apellido)).trim() : ""} editable={!modoEdicion} disabled={bloqueado} onClick={() => setModal({ tipo: "cliente" })} />
             </div>
-            <div className="flex flex-wrap items-center gap-2"><button type="button" className={btn} disabled={bloqueado} onClick={() => setModal({ tipo: "notaOrden" })}><FaCommentAlt /> Nota</button><button type="button" className={btn} disabled={bloqueado} onClick={() => setModal({ tipo: "descuento" })}><FaPercentage /> Descuento</button></div>
+            {!modoEdicion && <div className="flex flex-wrap items-center gap-2"><button type="button" className={btn} disabled={bloqueado} onClick={() => setModal({ tipo: "notaOrden" })}><FaCommentAlt /> Nota</button><button type="button" className={btn} disabled={bloqueado} onClick={() => setModal({ tipo: "descuento" })}><FaPercentage /> Descuento</button></div>}
             {nota && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">Nota: {nota}</p>}
           </div>
           <div className="max-h-[50vh] overflow-auto">
@@ -941,10 +1324,10 @@ function ModuloOrden({ sesion }) {
                 <thead className="sticky top-0 bg-[#142234]"><tr><th className={th}>Descripción</th><th className={th + " text-center"}>Cantidad</th><th className={th + " text-right"}>Precio</th><th className={th + " text-right"}>Total</th><th className={th}>Acciones</th></tr></thead>
                 <tbody className="divide-y divide-slate-200">{detalles.map((d) => (
                   <tr key={d.uid} className="hover:bg-slate-50">
-                    <td className="min-w-[115px] px-2 py-3"><span className="font-bold text-slate-800">{d.producto.nombre}</span>{d.comentario && <p className="mt-1 break-words text-[10px] text-teal-700">{d.comentario}</p>}</td>
-                    <td className="p-2"><div className="flex items-center justify-center gap-1"><button type="button" aria-label="Restar cantidad" className="flex h-7 w-7 items-center justify-center rounded bg-slate-100 text-slate-600" onClick={() => cambiarCantidad(d.uid, -1)}><FaMinus /></button><strong>{d.cantidad}</strong><button type="button" aria-label="Sumar cantidad" className="flex h-7 w-7 items-center justify-center rounded bg-teal-50 text-teal-700" onClick={() => cambiarCantidad(d.uid, 1)}><FaPlus /></button></div></td>
+                    <td className="min-w-[115px] px-2 py-3"><span className="font-bold text-slate-800">{d.producto.nombre}</span>{modoEdicion && <span className={"ml-1 rounded px-1 py-0.5 text-[9px] font-semibold " + (d.original ? "bg-slate-100 text-slate-500" : "bg-teal-50 text-teal-700")}>{d.original ? (estadoBooleano(d.original.procesado) === true ? "Procesado" : "Registrado") : "Nuevo"}</span>}{d.comentario && <p className="mt-1 break-words text-[10px] text-teal-700">{d.comentario}</p>}</td>
+                    <td className="p-2"><div className="flex items-center justify-center gap-1"><button type="button" aria-label="Restar cantidad" disabled={bloqueado || (modoEdicion && (d.cantidad <= 1 || detalleProtegido(d)))} className="flex h-7 w-7 items-center justify-center rounded bg-slate-100 text-slate-600" onClick={() => cambiarCantidad(d.uid, -1)}><FaMinus /></button><strong>{d.cantidad}</strong><button type="button" aria-label="Sumar cantidad" disabled={bloqueado || (modoEdicion && detalleProtegido(d))} className="flex h-7 w-7 items-center justify-center rounded bg-teal-50 text-teal-700" onClick={() => cambiarCantidad(d.uid, 1)}><FaPlus /></button></div></td>
                     <td className="whitespace-nowrap p-2 text-right">{formatMoney(d.precio)}</td><td className="whitespace-nowrap p-2 text-right font-bold">{formatMoney(d.precio * d.cantidad)}</td>
-                    <td className="p-2"><div className="flex gap-1"><IconBtn Icon={FaCommentAlt} title="Nota de producto" disabled={bloqueado} color="yellow" onClick={() => setModal({ tipo: "notaDetalle", uid: d.uid })} /><IconBtn Icon={FaTrash} color="red" disabled={bloqueado} title="Eliminar línea" onClick={() => setDetalles((prev) => prev.filter((x) => x.uid !== d.uid))} /></div></td>
+                    <td className="p-2"><div className="flex gap-1"><IconBtn Icon={FaCommentAlt} title={modoEdicion && detalleProtegido(d) ? "Línea registrada protegida" : "Nota de producto"} disabled={bloqueado || (modoEdicion && detalleProtegido(d))} color="yellow" onClick={() => setModal({ tipo: "notaDetalle", uid: d.uid })} /><IconBtn Icon={FaTrash} color="red" disabled={bloqueado || (modoEdicion && detalleProtegido(d))} title="Eliminar línea" onClick={() => quitarDetalle(d)} /></div></td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -952,9 +1335,9 @@ function ModuloOrden({ sesion }) {
           </div>
           <div className="space-y-2 border-t border-slate-200 bg-slate-50 p-4">
             <div className="flex justify-between text-sm text-slate-600"><span>Subtotal</span><strong>{formatMoney(totales.subtotal)}</strong></div>
-            <div className="flex justify-between text-sm text-slate-600"><span>Descuento ({descuento}%)</span><strong>-{formatMoney(totales.totaldescuento)}</strong></div>
-            <div className="flex items-center justify-between border-t border-slate-200 pt-3"><span className="font-bold">TOTAL</span><strong className="text-2xl tabular-nums text-teal-700">{formatMoney(totales.total)}</strong></div>
-            <button type="button" className={primary + " w-full"} disabled={bloqueado || !detalles.length} onClick={guardarOrden}><FaSave /> {ticket ? "Orden registrada" : guardando ? "Procesando..." : "Guardar orden"}</button>
+            <div className="flex justify-between text-sm text-slate-600"><span>{modoEdicion && descuentoGuardado == null ? "Descuento no informado" : "Descuento (" + descuento + "%)"}</span><strong>{modoEdicion && descuentoGuardado == null ? "—" : "-" + formatMoney(totales.totaldescuento)}</strong></div>
+            <div className="flex items-center justify-between border-t border-slate-200 pt-3"><span className="font-bold">{modoEdicion ? "TOTAL ESTIMADO" : "TOTAL"}</span><strong className="text-2xl tabular-nums text-teal-700">{formatMoney(totales.total)}</strong></div>
+            <button type="button" className={primary + " w-full"} disabled={!puedeGuardar} onClick={guardarOrden}><FaSave /> {guardando ? "Procesando..." : ticket ? "Orden registrada" : modoEdicion ? (MODO_ACTUALIZACION === "agregar" ? "Guardar productos nuevos" : "Guardar cambios") : "Guardar orden"}</button>
           </div>
         </aside>
 
@@ -1000,7 +1383,9 @@ function ModuloOrden({ sesion }) {
           ) : <Vacio Icon={FaUtensils} title={categoriaId ? "Sin productos" : "Selecciona una categoría"} detail={categoriaId && busqueda ? "No se encontraron coincidencias." : "Los productos aparecerán aquí."} />}
         </section>
       </main>
-      {ticket && <TicketGuardado ticket={ticket} onClose={() => navigate("/dashboard")} />}
+      {ticket && <TicketGuardado ticket={ticket}
+        onClose={() => ticket.modo === "consulta" ? setTicket(null) : navigate(rutaSalida)}
+        onVerOrdenes={() => navigate("/ordenesServicio")} />}
       {modal?.tipo === "mesa" && <SelectorMesas agenciaId={sesion.agenciaId} actual={mesa} onSelect={seleccionarMesa} onClose={cerrarModal} />}
       {modal?.tipo === "cliente" && <SelectorCliente agenciaId={sesion.agenciaId} onSelect={(c) => { setCliente(c); setModal(null); }} onClose={cerrarModal} />}
       {modal?.tipo === "notaOrden" && <EditorNota titulo="Nota de la orden" inicial={nota} agenciaId={sesion.agenciaId} onClose={cerrarModal} onSave={(t) => { setNota(normalizar(t)); setModal(null); }} />}
@@ -1011,13 +1396,43 @@ function ModuloOrden({ sesion }) {
 }
 
 // 8. COMPONENTE PARA EL ROUTER
+// /newOrden = creación. /editarOrden/:id = misma pantalla con datos cargados.
+function CargarEdicion({ sesion, id }) {
+  const navigate = useNavigate();
+  const [estado, setEstado] = useState({ cargando: true, error: "", snapshot: null });
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let vigente = true;
+    setEstado({ cargando: true, error: "", snapshot: null });
+    cargarOrdenAbierta(sesion.agenciaId, id).then((snapshot) => {
+      if (vigente) setEstado({ cargando: false, error: "", snapshot });
+    }).catch((err) => {
+      if (vigente) setEstado({ cargando: false, error: errorTexto(err), snapshot: null });
+    });
+    return () => { vigente = false; };
+  }, [sesion.agenciaId, id, reload]);
+
+  if (estado.snapshot) return <ModuloOrden
+    key={id + "-" + reload} sesion={sesion} snapshot={estado.snapshot}
+    onRecargarEdicion={() => { setEstado({ cargando: true, error: "", snapshot: null }); setReload((n) => n + 1); }} />;
+
+  return <div className="min-h-screen bg-slate-100 p-4">
+    <div className={panel + " mx-auto max-w-2xl p-4"}>
+      <button type="button" className={btn} onClick={() => navigate("/ordenesServicio")}><FaArrowLeft /> Volver a órdenes</button>
+      {estado.cargando ? <Carga text="Cargando orden registrada..." /> : <div className="mt-3"><ErrorBanner text={estado.error || "No se pudo abrir la orden."} retry={() => setReload((n) => n + 1)} /></div>}
+    </div>
+  </div>;
+}
+
 function NewOrden() {
   const navigate = useNavigate();
+  const { id } = useParams();
   const [sesion] = useState(leerSesion);
   if (!sesion) return <div className="m-4 rounded-xl border bg-white p-5 text-center">
     <Vacio title="Sesión no disponible" detail="Inicia sesión para registrar órdenes de servicio." />
     <button type="button" className={primary} onClick={() => navigate("/login")}>Iniciar sesión</button>
   </div>;
-  return <ModuloOrden key={sesion.agenciaId} sesion={sesion} />;
+  return id ? <CargarEdicion key={sesion.agenciaId + "-" + id} sesion={sesion} id={id} /> :
+    <ModuloOrden key={sesion.agenciaId + "-nueva"} sesion={sesion} />;
 }
 export default NewOrden;

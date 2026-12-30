@@ -1,52 +1,32 @@
 import api from "../api/axios";
 
-const get = async (ruta) =>
-  (await api.get(ruta)).data;
-
-const post = async (ruta, datos) =>
-  (await api.post(ruta, datos)).data;
-
-const put = async (ruta, datos = {}) =>
-  (await api.put(ruta, datos)).data;
-
-const segmento = (valor) =>
-  encodeURIComponent(String(valor));
+const get = async (ruta) => (await api.get(ruta)).data;
+const post = async (ruta, datos) => (await api.post(ruta, datos)).data;
+const put = async (ruta, datos = {}) => (await api.put(ruta, datos)).data;
+const segmento = (valor) => encodeURIComponent(String(valor));
 
 export const serviceOrden = {
-
-  // LISTAR PROCESOS
-
+  // Procesos y catálogo
   VerProcesos() {
     return get("/orden/proceso");
   },
 
-  // LISTAR CATEGORÍAS
-
   VerCategorias(id_agencia) {
-    return get(
-      `/orden/category/${segmento(id_agencia)}`
-    );
+    return get(`/orden/category/${segmento(id_agencia)}`);
   },
 
   VerCategoriasSeco() {
     return get("/orden/categorySeco/");
   },
 
-  // LISTAR PRODUCTOS
-
   VerProductos(id_categoria) {
-    return get(
-      `/orden/product/${segmento(id_categoria)}`
-    );
+    return get(`/orden/product/${segmento(id_categoria)}`);
   },
 
-  // GENERAR NUEVA ORDEN
-
+  // Generar y consultar órdenes
   GenerarNewOrden(orden) {
     return post("/orden", orden);
   },
-
-  // REPORTE DE ÓRDENES POR AGENCIA
 
   ReportexAgencas(idagencia, page) {
     return get(
@@ -54,24 +34,21 @@ export const serviceOrden = {
     );
   },
 
-  // REPORTE DE ÓRDENES POR FECHAS
-
   ReportexAgencasxDIa(idagencia, f1, f2) {
     return get(
       `/orden/ordenesdeldia/${segmento(idagencia)}/${segmento(f1)}/${segmento(f2)}`
     );
   },
 
-  // OBTENER DETALLE DE LA ORDEN
-
   ReportedetalleOrden(numeroorden) {
-    return get(
-      `/orden/detalle/${segmento(numeroorden)}`
-    );
+    return get(`/orden/detalle/${segmento(numeroorden)}`);
   },
 
-  // ANULAR ORDEN
+  datosOrden(id) {
+    return get(`/orden/datosOrden/${segmento(id)}`);
+  },
 
+  // Actualizar, anular y marcar órdenes
   anularOrden(id_mesa, idorden, motivo) {
     return put(
       `/orden/servicioanularorden/${segmento(id_mesa)}/${segmento(idorden)}`,
@@ -79,31 +56,26 @@ export const serviceOrden = {
     );
   },
 
-  // OBTENER DATOS DE LA ORDEN
-
-  datosOrden(id) {
-    return get(
-      `/orden/datosOrden/${segmento(id)}`
-    );
-  },
-
-  // ACTUALIZAR ORDEN
-
   ActualizarOrden(id, detalle) {
-    return put(
-      `/orden/actualizarOrden/${segmento(id)}`,
-      detalle
-    );
+    return put(`/orden/actualizarOrden/${segmento(id)}`, detalle);
   },
 
-  // MARCAR ORDEN COMO PROCESADA
+  // Ruta NUEVA: instalar primero en el backend para habilitar edición completa.
+ 
+  ActualizarOrdenCompleta: async (idorden, payload) => {
+
+    const { data } = await api.put(
+        `/orden/actualizarOrdenCompleta/${idorden}`,
+        payload
+    );
+
+    return data;
+},
 
   Procesado(id, procesado) {
-    return put(
-      `/orden/procesado/${segmento(id)}/${segmento(procesado)}`
-    );
+    return put(`/orden/procesado/${segmento(id)}/${segmento(procesado)}`);
   },
-
 };
+
 
 export default serviceOrden;
