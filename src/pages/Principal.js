@@ -148,6 +148,8 @@ useEffect(() => {
   const cargarDatos = () => {
 
     const token = localStorage.getItem("token");
+   
+    
     
     // No existe token
     if (!token) {
@@ -156,6 +158,7 @@ useEffect(() => {
     }
     else{
       setUser(jwtDecode(token))
+      // console.log(user)
       console.log('')
 
 
@@ -164,7 +167,7 @@ useEffect(() => {
     try {
 
       const decoded = jwtDecode(token);
-
+     
       
       if (decoded?.expiredAt && decoded.expiredAt * 1000 < Date.now()) {
 

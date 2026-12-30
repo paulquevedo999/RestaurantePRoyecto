@@ -52,16 +52,40 @@ const button = "inline-flex min-h-10 items-center justify-center gap-2 rounded-l
 const primary = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50";
 const dinero = (v) => v == null || texto(v).trim() === "" || !Number.isFinite(Number(v)) ? "—" : new Intl.NumberFormat("es-EC", { style: "currency", currency: "USD" }).format(Number(v));
 
-function sesionAdmin(rolesPermitidos) {
+
+  function sesionAdmin(rolesPermitidos = ["ADMIN"]) {
   try {
     const token = localStorage.getItem("token");
-    const d = token ? jwtDecode(token) : null;
-    const roles = Array.isArray(d?.roles) ? d.roles : [];
-    // Solo orienta la interfaz. El servidor DEBE comprobar el rol ADMIN.
-    return d?.usuarioId && roles.some((r) => rolesPermitidos.includes(r))
-      ? { id: d.usuarioId, nombre: texto(d.usuarioname) } : null;
-  } catch { return null; }
+
+    if (!token) return null;
+
+    const d = jwtDecode(token);
+
+    const roles = Array.isArray(d.roles) ? d.roles : [];
+
+    // Verificar los roles del usuario.
+    const autorizado = roles.some((rol) =>
+      rolesPermitidos.includes(rol)
+    );
+
+    if (autorizado && d.usuarioId != null) {
+      return {
+        id: d.usuarioId,
+        nombre: d.usuarioname,
+      };
+    }
+
+    return null;
+
+  } catch (error) {
+    console.error("Error al verificar los roles:", error);
+    return null;
+  }
 }
+
+
+ 
+
 function listaRespuesta(res, clave) {
   const data = res?.data ?? res;
   const lista = Array.isArray(data) ? data : data?.[clave];

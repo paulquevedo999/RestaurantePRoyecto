@@ -1,12 +1,10 @@
 {
-  "short_name": "React App",
-  "name": "Create React App Sample",
+  "id": "/",
+  "short_name": "QSoft",
+  "name": "QSoft - Sistema de Facturación Electrónica",
+  "description": "Sistema de facturación, inventarios y órdenes de servicio",
+  "lang": "es-EC",
   "icons": [
-    {
-      "src": "favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
-    },
     {
       "src": "logo192.png",
       "type": "image/png",
@@ -19,7 +17,10 @@
     }
   ],
   "start_url": ".",
+  "scope": "/",
   "display": "standalone",
-  "theme_color": "#000000",
-  "background_color": "#ffffff"
+  "orientation": "any",
+  "theme_color": "#142234",
+  "background_color": "#f1f5f9",
+  "prefer_related_applications": false
 }

@@ -182,3 +182,17 @@ ReactDOM.createRoot(document.getElementById("root")).render(
     </AuthProvider>
   </React.StrictMode>
 );
+
+if (
+  "serviceWorker" in navigator &&
+  process.env.NODE_ENV === "production"
+) {
+  navigator.serviceWorker
+    .register("/sw.js")
+    .then(() => {
+      console.log("PWA registrada correctamente");
+    })
+    .catch((error) => {
+      console.error("Error al registrar PWA:", error);
+    });
+}

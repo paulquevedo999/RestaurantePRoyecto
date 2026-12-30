@@ -44,8 +44,8 @@ function Login() {
 
     try {
       // 🔥 GENERAR TOKEN CORRECTAMENTE
-      //const token = await executeRecaptcha("login");  //habilitar esta linea
-       const token = ";"
+      const token = await executeRecaptcha("login");  //habilitar esta linea
+      // const token = ";"
 
       // 🔥 ENVIAR TOKEN POR URL (como pide tu backend)
       setLoading(true);
